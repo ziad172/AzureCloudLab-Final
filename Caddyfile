@@ -1,0 +1,44 @@
+# Reverse proxy + automatic HTTPS. PUBLIC_HOST comes from .env (e.g. 3-90-1-2.sslip.io).
+# TLS_ISSUER=acme (default, EC2): Let's Encrypt over 443 only (TLS-ALPN-01), because port 80 is closed.
+# TLS_ISSUER=internal (local run on https://localhost): Caddy's own local CA.
+(tls-acme) {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+}
+
+(tls-internal) {
+	tls internal
+}
+
+{$PUBLIC_HOST} {
+	import tls-{$TLS_ISSUER:acme}
+
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# MCP server (Streamable HTTP). Bearer auth is enforced inside the MCP server.
+	handle /mcp* {
+		reverse_proxy mcp:8001 {
+			flush_interval -1
+		}
+	}
+
+	# Everything else: the web app and its REST API
+	handle {
+		reverse_proxy app:8000
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

@@ -1,0 +1,15 @@
+.env
+data/
+state.env
+__pycache__/
+*.pyc
+.venv/
+*.pem
+.env.*
+!.env.example
+local.db
+*.db
+state-*.env
+state*.env.cleaned-*
+.cleanup-test-key.pem
+submissions/

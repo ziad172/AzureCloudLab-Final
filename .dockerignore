@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+state.env
+data/
+.venv/
+**/__pycache__/
+*.md
+*.pem
+Dockerfile
+compose.yaml

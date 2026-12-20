@@ -1,0 +1,96 @@
+name: campus-lab-hub
+
+services:
+  app:
+    build: .
+    image: campus-lab-hub-app:latest
+    restart: unless-stopped
+    # no published port: only the proxy reaches app:8000 on labnet
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      STAFF_TOKEN: ${STAFF_TOKEN:?set in .env}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      PRESIGN_EXPIRY: ${PRESIGN_EXPIRY:-300}
+      API_USERS: ${API_USERS:-}
+      MCP_URL: http://mcp:8001/mcp
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+    networks:
+      - labnet
+
+  # Bonus: MCP server (Streamable HTTP). Same image, different command. Not published:
+  # reachable only through the proxy at https://$PUBLIC_HOST/mcp. It calls the app API, never the DB.
+  mcp:
+    image: campus-lab-hub-app:latest
+    restart: unless-stopped
+    command: ["python", "mcpserver/server.py"]
+    environment:
+      APP_URL: http://app:8000
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      PORT: "8001"
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8001/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - labnet
+
+  # Bonus: reverse proxy with automatic HTTPS (Let's Encrypt). The only container with public ports.
+  proxy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "443:443" # the only published port (HTTPS); certificates are obtained over 443 too
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      TLS_ISSUER: ${TLS_ISSUER:-acme}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${DATA_DIR:-./data}/caddy:/data
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - labnet
+
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes:
+      - ${DATA_DIR:-./data}/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h 127.0.0.1: the temporary init server is socket-only and must not count as ready
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 180s
+    networks:
+      - labnet
+
+networks:
+  labnet:
+    driver: bridge
